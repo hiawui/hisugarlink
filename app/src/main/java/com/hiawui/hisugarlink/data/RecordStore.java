@@ -227,6 +227,12 @@ public final class RecordStore extends SQLiteOpenHelper implements AutoCloseable
         return queryReadings(0, null, 0);
     }
 
+    public Reading getReading(long id) {
+        List<Reading> rows = readRows(SELECT_READINGS + " WHERE r.id=?", idArg(id));
+        if (rows.isEmpty()) throw new IllegalArgumentException("记录不存在");
+        return rows.get(0);
+    }
+
     /** Zero selects all people. Pass the last returned reading as the exclusive bound, or null to start. */
     public List<Reading> listPage(long personId, Reading before, int limit) {
         if (personId < 0 || limit < 1) throw new IllegalArgumentException("Invalid person or page size");

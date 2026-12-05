@@ -78,10 +78,25 @@ public final class MeterNoteEditorTest {
         return (EditText) find(dialog.getWindow().getDecorView(), v -> v instanceof EditText);
     }
 
-    private AlertDialog openEditor(Reading r) {
-        new MeterNoteEditor(activity).show(r);
+    private static AlertDialog openChild(AlertDialog details, int button) {
         shadowOf(Looper.getMainLooper()).idle();
-        return ShadowAlertDialog.getLatestAlertDialog();
+        click(details, button);
+        AlertDialog child = ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(details, child);
+        assertTrue(child.isShowing());
+        assertTrue("The original details must stay open behind the child", details.isShowing());
+        return child;
+    }
+
+    private static String message(AlertDialog details) {
+        assertTrue(details.isShowing());
+        return ((TextView) details.findViewById(android.R.id.message)).getText().toString();
+    }
+
+    private ListView journal() {
+        ListView list = (ListView) find(activity.getWindow().getDecorView(), v -> v instanceof ListView);
+        assertNotNull(list);
+        return list;
     }
 
     private static void click(AlertDialog dialog, int button) {
@@ -100,10 +115,10 @@ public final class MeterNoteEditorTest {
         assertNotNull(preview);
         assertTrue(((View) preview.getParent()).performClick());
         AlertDialog details = ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue(((TextView) details.findViewById(android.R.id.message)).getText().toString().contains("建议：" + hint));
+        String initialMessage = message(details);
+        assertTrue(initialMessage.contains("建议：" + hint));
         assertEquals("编辑备注", details.getButton(AlertDialog.BUTTON_NEUTRAL).getText());
-        click(details, AlertDialog.BUTTON_NEUTRAL);
-        AlertDialog editor = ShadowAlertDialog.getLatestAlertDialog();
+        AlertDialog editor = openChild(details, AlertDialog.BUTTON_NEUTRAL);
         EditText draft = draft(editor);
         assertEquals(hint, draft.getText().toString());
         for (String option : MealNoteHints.OPTIONS) {
@@ -119,17 +134,23 @@ public final class MeterNoteEditorTest {
         draft.setText("不保存的草稿");
         click(editor, AlertDialog.BUTTON_NEGATIVE);
         drainDatabase();
+        assertFalse(editor.isShowing());
+        assertEquals(initialMessage, message(details));
         assertFalse(activity.store.list().get(0).noteReviewed);
         assertEquals("", activity.store.list().get(0).note);
 
-        editor = openEditor(original);
+        editor = openChild(details, AlertDialog.BUTTON_NEUTRAL);
+        assertEquals(hint, draft(editor).getText().toString());
         draft(editor).setText("和家人一起吃过早餐");
         click(editor, AlertDialog.BUTTON_POSITIVE);
         drainDatabase();
         Reading saved = activity.store.list().get(0);
         assertTrue(saved.noteReviewed);
         assertEquals("和家人一起吃过早餐", saved.note);
-        editor = openEditor(saved);
+        assertFalse(editor.isShowing());
+        assertTrue(message(details).contains("备注：" + saved.note));
+        assertFalse(message(details).contains("建议："));
+        editor = openChild(details, AlertDialog.BUTTON_NEUTRAL);
         assertEquals(saved.note, draft(editor).getText().toString());
         click(editor, AlertDialog.BUTTON_NEUTRAL);
         click(editor, AlertDialog.BUTTON_POSITIVE);
@@ -137,9 +158,14 @@ public final class MeterNoteEditorTest {
         Reading cleared = activity.store.list().get(0);
         assertTrue(cleared.noteReviewed);
         assertEquals("", cleared.note);
-        editor = openEditor(cleared);
+        assertFalse(editor.isShowing());
+        assertTrue(message(details).contains("暂无备注"));
+        assertFalse(message(details).contains(saved.note));
+        editor = openChild(details, AlertDialog.BUTTON_NEUTRAL);
         assertEquals("", draft(editor).getText().toString());
         click(editor, AlertDialog.BUTTON_NEGATIVE);
+        click(details, AlertDialog.BUTTON_POSITIVE);
+        assertFalse(details.isShowing());
 
         list = (ListView) new Journal(activity).view(Arrays.asList(original, saved, cleared), true, false, false);
         View row = list.getAdapter().getView(1, null, list);
@@ -150,6 +176,58 @@ public final class MeterNoteEditorTest {
         assertSame(row, list.getAdapter().getView(3, row, list));
         assertEquals(View.GONE, note.getVisibility());
         assertEquals("", note.getText().toString());
+    }
+
+    @Test public void reassignedReadingRemainsEditableAfterLeavingFilteredJournal() throws Exception {
+        Reading original = activity.store.list().get(0);
+        String newName = "第二位用户";
+        long newOwner = activity.store.addPerson(newName, null, "未填写");
+        activity.filter(original.personId);
+        drainDatabase();
+        ListView list = journal();
+        int position = list.getHeaderViewsCount();
+        assertEquals(original.id, ((Reading) list.getItemAtPosition(position)).id);
+        list.performItemClick(list.getAdapter().getView(position, null, list), position, original.id);
+        AlertDialog details = ShadowAlertDialog.getLatestAlertDialog();
+        String initialMessage = message(details);
+        assertTrue(initialMessage.contains("所属用户：" + original.personName));
+
+        AlertDialog picker = openChild(details, AlertDialog.BUTTON_NEGATIVE);
+        click(picker, AlertDialog.BUTTON_NEGATIVE);
+        assertFalse(picker.isShowing());
+        assertEquals(initialMessage, message(details));
+        picker = openChild(details, AlertDialog.BUTTON_NEGATIVE);
+        ListView owners = picker.getListView();
+        int target = -1;
+        for (int i = 0; i < owners.getCount(); i++) {
+            if (newName.equals(owners.getItemAtPosition(i))) target = i;
+        }
+        assertTrue("new owner must be selectable", target >= 0);
+        owners.performItemClick(owners.getAdapter().getView(target, null, owners), target,
+                owners.getItemIdAtPosition(target));
+        drainDatabase();
+        assertFalse(picker.isShowing());
+        assertEquals(newOwner, activity.store.list().get(0).personId);
+        assertEquals(original.personId, activity.filterId);
+        list = journal();
+        assertEquals(0, list.getCount() - list.getHeaderViewsCount() - list.getFooterViewsCount());
+        assertTrue(message(details).contains("所属用户：" + newName));
+
+        picker = openChild(details, AlertDialog.BUTTON_NEGATIVE);
+        assertEquals(target, picker.getListView().getCheckedItemPosition());
+        click(picker, AlertDialog.BUTTON_NEGATIVE);
+        AlertDialog editor = openChild(details, AlertDialog.BUTTON_NEUTRAL);
+        draft(editor).setText("转移后的备注");
+        click(editor, AlertDialog.BUTTON_POSITIVE);
+        drainDatabase();
+        assertFalse(editor.isShowing());
+        assertTrue(message(details).contains("备注：转移后的备注"));
+        assertTrue(message(details).contains("所属用户：" + newName));
+        Reading saved = activity.store.list().get(0);
+        assertEquals(newOwner, saved.personId);
+        assertEquals("转移后的备注", saved.note);
+        click(details, AlertDialog.BUTTON_POSITIVE);
+        assertFalse(details.isShowing());
     }
 
     @Test public void manualDetailKeepsItsOriginalActionsAndNote() {

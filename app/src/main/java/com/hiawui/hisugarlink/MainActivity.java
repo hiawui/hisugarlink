@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     Views ui;
@@ -326,34 +327,29 @@ public final class MainActivity extends Activity {
         });
     }
 
-    void saveMeterNote(long readingId, String note, Runnable saved, Runnable failed) {
+    void saveMeterNote(long readingId, String note, Consumer<Reading> saved, Runnable failed) {
+        updateReading(readingId, () -> store.setMeterNote(readingId, note), saved, failed);
+    }
+
+    void assignPerson(long readingId, long personId, Consumer<Reading> saved, Runnable failed) {
+        updateReading(readingId, () -> store.assignPerson(readingId, personId), saved, failed);
+    }
+
+    private void updateReading(long readingId, Runnable write, Consumer<Reading> saved, Runnable failed) {
         database.execute(() -> {
+            Reading updated;
             try {
-                store.setMeterNote(readingId, note);
+                write.run();
+                updated = store.getReading(readingId);
             } catch (RuntimeException error) {
                 runOnUiThread(() -> { if (!isDestroyed()) failed.run(); });
                 return;
             }
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                saved.run();
+                saved.accept(updated);
                 reload();
             });
-        });
-    }
-
-    void assignPerson(long readingId, long personId) {
-        database.execute(() -> {
-            try {
-                store.assignPerson(readingId, personId);
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    toast("已更改所属用户");
-                    reload();
-                });
-            } catch (RuntimeException error) {
-                runOnUiThread(() -> toast("未能更改所属用户，请重试"));
-            }
         });
     }
 

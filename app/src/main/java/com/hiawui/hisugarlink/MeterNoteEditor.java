@@ -16,6 +16,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import com.hiawui.hisugarlink.data.MealNoteHints;
 import com.hiawui.hisugarlink.data.Reading;
+import java.util.function.Consumer;
 
 final class MeterNoteEditor {
     private final MainActivity activity;
@@ -28,7 +29,7 @@ final class MeterNoteEditor {
         return MealNoteHints.suggest(r.measuredAt, r.mgDl);
     }
 
-    void show(Reading r) {
+    void show(Reading r, Consumer<Reading> onSaved) {
         LinearLayout fields = ui.column();
         ui.pad(fields, 24, 12);
         fields.setFocusableInTouchMode(true);
@@ -87,7 +88,10 @@ final class MeterNoteEditor {
                 clear.setEnabled(false);
                 cancel.setEnabled(false);
                 setEnabled(fields, false);
-                activity.saveMeterNote(r.id, note, dialog::dismiss, () -> {
+                activity.saveMeterNote(r.id, note, updated -> {
+                    onSaved.accept(updated);
+                    dialog.dismiss();
+                }, () -> {
                     setEnabled(fields, true);
                     save.setEnabled(true);
                     clear.setEnabled(true);

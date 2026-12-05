@@ -238,22 +238,53 @@ final class Journal {
         }
     }
 
-    private void details(Reading r) {
+    private String detailMessage(Reading r) {
         String message = "所属用户：" + r.personName + "\n" + DATE_TIME.format(r.measuredAt) + "\n" + source(r);
         if (!r.manual) {
             String label = meterNoteLabel(r);
             message += "\n设备  " + r.deviceId + "\n记录序号  " + r.sequenceNumber
                 + "\n\n" + (label.isEmpty() ? "暂无备注" : label);
         } else if (!TextUtils.isEmpty(r.note)) message += "\n\n" + r.note;
+        return message;
+    }
+
+    private void details(Reading r) {
         AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
-            .setTitle(activity.value(r.mgDl) + " " + activity.unit()).setMessage(message).setPositiveButton("完成", null)
-            .setNegativeButton("更改用户", (d,w) -> PersonPicker.show(activity, "更改所属用户", r.personId, false, id -> {
-                if (r.personId != id) activity.assignPerson(r.id, id);
-            }));
+            .setTitle(activity.value(r.mgDl) + " " + activity.unit()).setMessage(detailMessage(r))
+            .setPositiveButton("完成", null).setNegativeButton("更改用户", null);
         if (r.manual) dialog.setNeutralButton("删除记录", (d, w) -> new AlertDialog.Builder(activity)
             .setTitle("删除这条手动记录？").setMessage(DATE_TIME.format(r.measuredAt) + "   " + activity.value(r.mgDl) + " " + activity.unit())
             .setNegativeButton("保留", null).setPositiveButton("删除", (confirm, ok) -> activity.deleteManual(r.id)).show());
-        else dialog.setNeutralButton("编辑备注", (d, w) -> new MeterNoteEditor(activity).show(r));
-        dialog.show();
+        else dialog.setNeutralButton("编辑备注", null);
+        bindDetailActions(dialog.show(), r);
+    }
+
+    // Use view click listeners so opening a child dialog doesn't dismiss the details underneath.
+    private void bindDetailActions(AlertDialog dialog, Reading r) {
+        Button owner = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        Button secondary = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        owner.setOnClickListener(v -> PersonPicker.show(activity, "更改所属用户", r.personId, false, id -> {
+            if (r.personId == id) return;
+            owner.setEnabled(false);
+            secondary.setEnabled(false);
+            activity.assignPerson(r.id, id, updated -> {
+                refreshDetails(dialog, updated);
+                activity.toast("已更改所属用户");
+            }, () -> {
+                owner.setEnabled(true);
+                secondary.setEnabled(true);
+                activity.toast("未能更改所属用户，请重试");
+            });
+        }));
+        if (!r.manual) secondary.setOnClickListener(v -> new MeterNoteEditor(activity).show(r,
+                updated -> refreshDetails(dialog, updated)));
+        owner.setEnabled(true);
+        secondary.setEnabled(true);
+    }
+
+    private void refreshDetails(AlertDialog dialog, Reading updated) {
+        if (!dialog.isShowing()) return;
+        dialog.setMessage(detailMessage(updated));
+        bindDetailActions(dialog, updated);
     }
 }
