@@ -1,0 +1,16 @@
+[tools]
+java = "corretto-17.0.21.1.2"
+android-sdk = "19.0"
+
+[tasks.debug]
+description = "构建糖记的 debug APK"
+run = "./gradlew :app:assembleDebug"
+
+[tasks.emulator]
+description = "打开 Android 模拟器并运行糖记"
+run = "bash scripts/emulator.sh"
+
+[tasks.demo]
+description = "打开糖记演示模拟器并广播虚拟蓝牙血糖仪"
+tools = { uv = "0.13.10" }
+run = "bash scripts/emulator.sh --demo"

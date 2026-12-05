@@ -1,0 +1,168 @@
+package com.hiawui.hisugarlink;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.AlertDialog;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ListView;
+import android.widget.TextView;
+import com.hiawui.hisugarlink.data.GlucoseParser;
+import com.hiawui.hisugarlink.data.MealNoteHints;
+import com.hiawui.hisugarlink.data.Reading;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.SQLiteMode;
+import org.robolectric.shadows.ShadowAlertDialog;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+public final class MeterNoteEditorTest {
+    private ActivityController<MainActivity> controller;
+    private MainActivity activity;
+
+    @Before public void setUp() throws Exception {
+        controller = Robolectric.buildActivity(MainActivity.class).setup();
+        activity = controller.get();
+        drainDatabase();
+        byte[] packet = {2, 1, 0, (byte) 0xe9, 7, 1, 2, 6, 30, 0, 95, (byte) 0xb0, 0x11};
+        assertTrue(activity.store.saveMeter(GlucoseParser.parse(packet, "TEST METER")));
+    }
+
+    @After public void tearDown() throws Exception {
+        controller.pause().stop().destroy();
+        assertTrue(activity.database.awaitTermination(10, TimeUnit.SECONDS));
+    }
+
+    private void drainDatabase() throws Exception {
+        // Saving posts a UI callback that queues a reload. Drain both passes in order.
+        for (int i = 0; i < 2; i++) {
+            activity.database.submit(() -> {}).get(10, TimeUnit.SECONDS);
+            shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    private static View find(View root, Predicate<View> match) {
+        if (match.test(root)) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = find(group.getChildAt(i), match);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static TextView text(View root, String label) {
+        return (TextView) find(root, v -> v instanceof TextView && label.contentEquals(((TextView) v).getText()));
+    }
+
+    private static EditText draft(AlertDialog dialog) {
+        return (EditText) find(dialog.getWindow().getDecorView(), v -> v instanceof EditText);
+    }
+
+    private AlertDialog openEditor(Reading r) {
+        new MeterNoteEditor(activity).show(r);
+        shadowOf(Looper.getMainLooper()).idle();
+        return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    private static void click(AlertDialog dialog, int button) {
+        assertTrue(dialog.getButton(button).performClick());
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test public void suggestedCardOpensDetailsAndEditorOnlyWritesOnSave() throws Exception {
+        List<Reading> readings = activity.store.list();
+        Reading original = readings.get(0);
+        String hint = MealNoteHints.suggest(original.measuredAt, original.mgDl);
+        assertFalse(hint.isEmpty());
+        ListView list = (ListView) new Journal(activity).view(readings, true, false, false);
+        View header = list.getAdapter().getView(0, null, list);
+        TextView preview = text(header, "建议：" + hint);
+        assertNotNull(preview);
+        assertTrue(((View) preview.getParent()).performClick());
+        AlertDialog details = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(((TextView) details.findViewById(android.R.id.message)).getText().toString().contains("建议：" + hint));
+        assertEquals("编辑备注", details.getButton(AlertDialog.BUTTON_NEUTRAL).getText());
+        click(details, AlertDialog.BUTTON_NEUTRAL);
+        AlertDialog editor = ShadowAlertDialog.getLatestAlertDialog();
+        EditText draft = draft(editor);
+        assertEquals(hint, draft.getText().toString());
+        for (String option : MealNoteHints.OPTIONS) {
+            Button button = (Button) find(editor.getWindow().getDecorView(),
+                v -> v instanceof Button && option.contentEquals(((Button) v).getText()));
+            assertNotNull(button);
+            assertTrue(button.performClick());
+            assertEquals(option, draft.getText().toString());
+        }
+        click(editor, AlertDialog.BUTTON_NEUTRAL);
+        assertTrue(editor.isShowing());
+        assertEquals("", draft.getText().toString());
+        draft.setText("不保存的草稿");
+        click(editor, AlertDialog.BUTTON_NEGATIVE);
+        drainDatabase();
+        assertFalse(activity.store.list().get(0).noteReviewed);
+        assertEquals("", activity.store.list().get(0).note);
+
+        editor = openEditor(original);
+        draft(editor).setText("和家人一起吃过早餐");
+        click(editor, AlertDialog.BUTTON_POSITIVE);
+        drainDatabase();
+        Reading saved = activity.store.list().get(0);
+        assertTrue(saved.noteReviewed);
+        assertEquals("和家人一起吃过早餐", saved.note);
+        editor = openEditor(saved);
+        assertEquals(saved.note, draft(editor).getText().toString());
+        click(editor, AlertDialog.BUTTON_NEUTRAL);
+        click(editor, AlertDialog.BUTTON_POSITIVE);
+        drainDatabase();
+        Reading cleared = activity.store.list().get(0);
+        assertTrue(cleared.noteReviewed);
+        assertEquals("", cleared.note);
+        editor = openEditor(cleared);
+        assertEquals("", draft(editor).getText().toString());
+        click(editor, AlertDialog.BUTTON_NEGATIVE);
+
+        list = (ListView) new Journal(activity).view(Arrays.asList(original, saved, cleared), true, false, false);
+        View row = list.getAdapter().getView(1, null, list);
+        TextView note = text(row, "建议：" + hint);
+        assertNotNull(note);
+        assertSame(row, list.getAdapter().getView(2, row, list));
+        assertEquals("备注：" + saved.note, note.getText().toString());
+        assertSame(row, list.getAdapter().getView(3, row, list));
+        assertEquals(View.GONE, note.getVisibility());
+        assertEquals("", note.getText().toString());
+    }
+
+    @Test public void manualDetailKeepsItsOriginalActionsAndNote() {
+        activity.store.addManual(LocalDateTime.of(2025, 1, 3, 6, 30), 104, "手动备注");
+        ListView list = (ListView) new Journal(activity).view(activity.store.list(), true, false, false);
+        View row = list.getAdapter().getView(1, null, list);
+        list.performItemClick(row, 1, list.getAdapter().getItemId(1));
+        AlertDialog details = ShadowAlertDialog.getLatestAlertDialog();
+        String message = ((TextView) details.findViewById(android.R.id.message)).getText().toString();
+        assertTrue(message.contains("手动备注"));
+        assertFalse(message.contains("建议："));
+        assertEquals("删除记录", details.getButton(AlertDialog.BUTTON_NEUTRAL).getText());
+        assertEquals("更改用户", details.getButton(AlertDialog.BUTTON_NEGATIVE).getText());
+        click(details, AlertDialog.BUTTON_POSITIVE);
+    }
+}

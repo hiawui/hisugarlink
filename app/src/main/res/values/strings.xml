@@ -1,0 +1,8 @@
+<resources>
+    <string name="picker_option">%1$s ▾</string>
+    <string name="default_person_option">%1$s（默认） ▾</string>
+    <string name="owner_and_source">%1$s · %2$s</string>
+    <string name="journal_count">%1$d 条</string>
+    <string name="journal_loaded_count">已加载 %1$d 条</string>
+    <string name="chart_measurements">%1$d 条测量 · %2$s</string>
+</resources>
